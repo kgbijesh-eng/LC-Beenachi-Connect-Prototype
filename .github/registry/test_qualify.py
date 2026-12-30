@@ -77,9 +77,15 @@ class Store:
             return 200, {"Docker-Content-Digest":sha, "Content-Length":str(len(self.registry[here,sha]))}, b""
         if method == "POST":
             return 202, {"Location": path+"abc?state=x"}, b""
-        assert category == "blobs/uploads/abc" and "state=x" in parsed.query and "digest="+q.digest(payload) in parsed.query
-        self.registry[here,q.digest(payload)] = payload
-        return 201, {"Docker-Content-Digest":q.digest(payload)}, b""
+        if method == "PATCH":
+            assert category == "blobs/uploads/abc" and "state=x" in parsed.query
+            assert headers["Content-Range"] == "0-" + str(len(payload)-1)
+            self.chunk = payload
+            return 202, {"Location": path.replace("/uploads/","/upload/")+"?state=y"}, b""
+        assert category == "blobs/upload/abc" and "state=y" in parsed.query
+        assert method == "PUT" and payload == b"" and "digest="+q.digest(self.chunk) in parsed.query
+        self.registry[here,q.digest(self.chunk)] = self.chunk
+        return 201, {"Docker-Content-Digest":q.digest(self.chunk)}, b""
 
 
 def dispatch(event="workflow_dispatch", ref=q.BRANCH):

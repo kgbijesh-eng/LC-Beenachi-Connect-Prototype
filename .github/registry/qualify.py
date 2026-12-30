@@ -129,11 +129,13 @@ def upload_url(base, reply):
     require(location and not re.search(r"[\x00-\x20\\#]", location), "untrusted upload location")
     url = urllib.parse.urljoin(base + "/blobs/uploads/", location)
     parsed = urllib.parse.urlsplit(url)
-    prefix = urllib.parse.urlsplit(base).path + "/blobs/uploads/"
+    # GHCR can return /upload/<id> from the standard /uploads/ session endpoint.
+    prefix = urllib.parse.urlsplit(base).path + "/blobs/"
+    route = parsed.path[len(prefix):]
     require(parsed.scheme == "https" and parsed.netloc == "ghcr.io"
             and parsed.path.startswith(prefix)
-            and re.fullmatch(r"[A-Za-z0-9._~-]+", parsed.path[len(prefix):])
-            and parsed.path[len(prefix):] not in (".", "..")
+            and re.fullmatch(r"uploads?/[A-Za-z0-9._~-]+", route)
+            and route.split("/")[1] not in (".", "..")
             and "digest" not in urllib.parse.parse_qs(parsed.query, keep_blank_values=True), "unexpected upload route")
     return url
 
@@ -142,10 +144,12 @@ def verify_blob(base, sha, blob, session):
     status, meta, _ = call("HEAD", base + "/blobs/" + sha, session, accepted=(200, 404))
     if status == 404:
         _, post, _ = call("POST", base + "/blobs/uploads/", session, b"", (202,))
-        target = upload_url(base, post)
+        upload = upload_url(base, post)
+        binary = {**session, "Content-Type": "application/octet-stream"}
+        _, patch, _ = call("PATCH", upload, {**binary, "Content-Range": "0-" + str(len(blob) - 1)}, blob, (202,))
+        target = upload_url(base, patch)
         sep = "&" if "?" in target else "?"
-        _, result, _ = call("PUT", target + sep + "digest=" + sha,
-                            {**session, "Content-Type": "application/octet-stream"}, blob, (201,))
+        _, result, _ = call("PUT", target + sep + "digest=" + sha, binary, b"", (201,))
         require(result.get("Docker-Content-Digest") == sha, "upload digest mismatch")
         _, meta, _ = call("HEAD", base + "/blobs/" + sha, session)
     require(meta.get("Docker-Content-Digest") == sha and int(meta.get("Content-Length", "-1")) == len(blob),
