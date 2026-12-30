@@ -1,0 +1,63 @@
+name: Verify private registry publication
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/club-registry-authorization-v1']
+    paths:
+      - '.github/workflows/registry-qualification.yml'
+      - '.github/registry/qualify.py'
+
+permissions: {}
+
+concurrency:
+  group: club-package-qualification
+  cancel-in-progress: false
+
+jobs:
+  qualify-private-write:
+    if: >-
+      github.repository == 'kgbijesh-eng/LC-Beenachi-Connect-Prototype' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.actor &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/codex/club-registry-authorization-v1' &&
+        github.run_attempt == '1'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check and publish a fixed synthetic access proof
+        env:
+          GH_JOB_IDENTITY: ${{ github.token }}
+        shell: bash
+        run: |
+          set +x
+          python3 -IB - <<'PY'
+          import hashlib, os, re, sys, urllib.request
+
+          class RefuseRedirects(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args):
+                  return None
+
+          def verify_controller():
+              revision = os.environ['GITHUB_SHA']
+              if not re.fullmatch('[0-9a-f]{40}', revision):
+                  return False
+              endpoint = 'https://raw.githubusercontent.com/kgbijesh-eng/LC-Beenachi-Connect-Prototype/' + revision + '/.github/registry/qualify.py'
+              client = urllib.request.build_opener(urllib.request.ProxyHandler({}), RefuseRedirects())
+              with client.open(endpoint, timeout=20) as response:
+                  source = response.read(32769)
+              if len(source) > 32768 or hashlib.sha256(source).hexdigest() != '9b7becacb74fcb1958fd7b8c770cf8c7d347fb02ce5c1cfa9cc255fc66e360ca':
+                  return False
+              exec(compile(source, '<pinned-package-controller>', 'exec'), {'__name__':'__main__'})
+              return False
+
+          try:
+              verify_controller()
+          except Exception:
+              pass
+          sys.exit("FAIL: trusted synthetic controller could not be verified")
+          PY
